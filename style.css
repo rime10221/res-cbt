@@ -1,0 +1,105 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  background: #d9dde3; color: #222; -webkit-tap-highlight-color: transparent;
+}
+button { font-family: inherit; cursor: pointer; }
+#root { max-width: 900px; margin: 0 auto; min-height: 100%; background: #fff; display: flex; flex-direction: column; }
+
+/* ---------- 공통 ---------- */
+.page { padding: 24px; flex: 1; }
+.page h1 { font-size: 22px; margin: 0 0 16px; }
+.page h2 { font-size: 17px; margin: 24px 0 10px; }
+.btn { border: 1px solid #b8c0cc; background: #f4f6f9; border-radius: 6px; padding: 8px 14px; font-size: 14px; }
+.btn.primary { background: #1e88e5; border-color: #1e88e5; color: #fff; }
+.btn.danger { color: #c62828; }
+.btn:disabled { opacity: .45; cursor: default; }
+.muted { color: #777; font-size: 13px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+table.list { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.list th, table.list td { border-bottom: 1px solid #e3e6ea; padding: 10px 8px; text-align: left; }
+table.list th { background: #f4f6f9; font-weight: 600; }
+.badge { display: inline-block; font-size: 12px; padding: 2px 7px; border-radius: 10px; background: #e3f2fd; color: #1565c0; margin-left: 6px; }
+.badge.warn { background: #fff3e0; color: #e65100; }
+
+/* ---------- 시험 상단 헤더 ---------- */
+.exam-head { border-bottom: 1px solid #ccc; background: #f7f7f7; position: sticky; top: 0; z-index: 5; }
+.exam-head .t { text-align: center; font-weight: 700; font-size: 14px; padding: 6px 0 2px; }
+.exam-head .stat { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 4px 8px 8px; font-size: 14px; }
+.stat .box { border: 1px solid #bbb; background: #fff; padding: 2px 8px; }
+.stat .num { color: #d81b60; font-weight: 700; margin-left: 6px; }
+.stat .timer { font-family: Consolas, "Courier New", monospace; font-size: 22px; font-weight: 700; letter-spacing: 1px; border: 1px solid #bbb; background: #fff; padding: 0 8px; }
+.stat .timer.low { color: #d32f2f; }
+
+/* ---------- 문제 ---------- */
+.q-wrap { position: relative; flex: 1; padding: 16px 20px 110px; }
+.q-stem { font-size: 16px; line-height: 1.7; margin-bottom: 18px; white-space: pre-wrap; }
+.q-stem .qno { font-weight: 700; }
+.q-stem .checkmark { color: #e53935; font-weight: 900; margin-right: 4px; }
+.q-img { max-width: 100%; display: block; margin: 8px 0; border: 1px solid #ddd; }
+.choice { display: flex; align-items: center; gap: 12px; border: 1px solid #d5d9de; border-radius: 4px; padding: 10px 10px; margin-bottom: 8px; background: #fff; }
+.choice .circ { flex: 0 0 34px; height: 34px; border-radius: 50%; border: 1.5px solid #9aa3ad; display: flex; align-items: center; justify-content: center; font-size: 15px; background: #fff; }
+.choice.sel .circ { background: #37474f; color: #fff; border-color: #37474f; }
+.choice .txt { flex: 1; font-size: 15px; line-height: 1.5; cursor: pointer; }
+.choice.struck .txt { text-decoration: line-through; color: #999; }
+.choice.struck { border-color: #e53935; }
+.choice .xbtn { flex: 0 0 auto; font-size: 11px; line-height: 1.2; padding: 4px 6px; border: 1px solid #bbb; background: #f5f5f5; border-radius: 3px; }
+.draw-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.draw-layer.on { pointer-events: auto; touch-action: none; cursor: crosshair; }
+.pen-bar { position: fixed; right: 16px; top: 90px; z-index: 6; background: #fff; border: 1px solid #ccc; border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+
+/* ---------- 하단 툴바 ---------- */
+.toolbar { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 900px; background: #e9ebee; border-top: 1px solid #c5c9cf; display: flex; align-items: stretch; z-index: 10; height: 70px; }
+.toolbar .nav { flex: 0 0 110px; border: none; background: #cfd3d8; font-size: 14px; }
+.toolbar .nav.prev { clip-path: polygon(14% 0, 100% 0, 100% 100%, 14% 100%, 0 50%); }
+.toolbar .nav.next { clip-path: polygon(0 0, 86% 0, 100% 50%, 86% 100%, 0 100%); }
+.toolbar .tools { flex: 1; display: flex; justify-content: center; }
+.toolbar .tool { flex: 0 0 74px; border: none; background: transparent; font-size: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #444; }
+.toolbar .tool .ic { font-size: 20px; line-height: 1; }
+.toolbar .tool.on { background: #1e88e5; color: #fff; }
+
+/* ---------- 전체문제 화면 ---------- */
+.grid-page { padding: 12px 16px 90px; }
+.grid-tabs { display: flex; justify-content: center; gap: 14px; margin: 8px 0 14px; }
+.grid-tabs button { width: 84px; border: 1px solid #ccc; background: #f6f6f6; border-radius: 4px; padding: 8px 2px; font-size: 12px; }
+.grid-tabs button b { display: block; font-size: 16px; margin-top: 3px; }
+.grid-tabs button.on { background: #607d8b; color: #fff; border-color: #607d8b; }
+.subj { border: 1px solid #ddd; margin-bottom: 12px; }
+.subj-h { display: flex; justify-content: space-between; align-items: center; background: #f4f4f4; padding: 6px 10px; font-weight: 700; font-size: 14px; }
+.subj-h .pv { font-size: 12px; font-weight: 400; border: 1px solid #e91e63; color: #e91e63; background: #fff; border-radius: 3px; padding: 3px 8px; }
+.cells { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; padding: 8px; }
+.cell { position: relative; aspect-ratio: 1.15; border: 1px solid #b0bec5; background: #fff; color: #1e88e5; font-size: 15px; display: flex; align-items: center; justify-content: center; }
+.cell.done { background: #b3e5fc; }
+.cell.chk::before { content: '✓'; position: absolute; top: -3px; left: 3px; color: #1e88e5; font-size: 13px; font-weight: 900; }
+.grid-foot { position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 900px; display: flex; height: 56px; z-index: 10; }
+.grid-foot button { flex: 1; border: none; font-size: 16px; }
+.grid-foot .back { background: #e0e0e0; }
+.grid-foot .submit { background: #1e88e5; color: #fff; flex: 2; }
+
+/* ---------- 모달 ---------- */
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.modal { background: #fff; border-radius: 8px; width: min(92vw, 520px); max-height: 86vh; overflow: auto; padding: 20px; }
+.modal h3 { margin: 0 0 12px; font-size: 17px; }
+.modal textarea { width: 100%; height: 220px; font-size: 15px; font-family: inherit; padding: 8px; }
+.modal .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.calc-disp { width: 100%; font-size: 22px; text-align: right; padding: 8px; font-family: Consolas, monospace; }
+.calc-keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+.calc-keys button { padding: 12px 0; font-size: 18px; border: 1px solid #ccc; background: #f7f7f7; border-radius: 4px; }
+
+/* ---------- 안내 / 결과 ---------- */
+.notice { border: 1px solid #ccc; background: #fafafa; padding: 16px; margin: 12px 0; font-size: 14px; line-height: 1.7; }
+.notice .ex { border: 1px solid #ccc; background: #fff; padding: 12px; margin-top: 10px; }
+.score-big { font-size: 40px; font-weight: 800; color: #1e88e5; }
+.bar { height: 8px; background: #eceff1; border-radius: 4px; overflow: hidden; min-width: 80px; }
+.bar i { display: block; height: 100%; background: #42a5f5; }
+.mark-o { color: #2e7d32; font-weight: 700; }
+.mark-x { color: #c62828; font-weight: 700; }
+.choice.correct { border-color: #2e7d32; background: #e8f5e9; }
+.choice.wrong { border-color: #c62828; background: #ffebee; }
+.expl { border-left: 4px solid #1e88e5; background: #f3f8fd; padding: 12px 14px; margin-top: 16px; font-size: 14.5px; line-height: 1.7; white-space: pre-wrap; }
+.expl.added { border-left-color: #fb8c00; background: #fff8ef; }
+.expl h4 { margin: 0 0 6px; font-size: 14px; }
+.meta { font-size: 12.5px; color: #666; margin-bottom: 10px; }
+.done-box { text-align: center; padding: 60px 20px; }
+.done-box .msg { font-size: 20px; font-weight: 700; margin-bottom: 30px; }
