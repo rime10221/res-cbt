@@ -234,7 +234,7 @@ function viewHome() {
     const last = atts[atts.length - 1];
     const missing = LOCAL ? ex.questionIds.length - n : 0;
     return `<tr>
-      <td>${esc(ex.title)}${s ? '<span class="badge warn">진행 중</span>' : ''}${missing ? `<span class="badge warn">문항 누락 ${missing}</span>` : ''}</td>
+      <td>${esc(ex.title)}${s ? `<span class="badge warn">${s.paused ? '일시정지' : '진행 중'}</span>${s.paused && !s.timeUnlimited ? `<span class="muted" style="margin-left:6px">남은 ${fmt(s.remainingSec)}</span>` : ''}` : ''}${missing ? `<span class="badge warn">문항 누락 ${missing}</span>` : ''}</td>
       <td>${n}</td><td>${ex.durationMin}</td>
       <td>${last ? `${last.correct}/${last.total} (${Math.round(last.correct / last.total * 100)}점)` : '-'}<div class="muted">${atts.length ? `응시 ${atts.length}회` : ''}</div></td>
       <td class="row">
@@ -251,6 +251,7 @@ function viewHome() {
     <table class="list"><thead><tr><th>제목</th><th>문항</th><th>시간(분)</th><th>최근 점수</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="5">등록된 모의고사가 없습니다.</td></tr>'}</tbody></table>
     <h2>복습</h2>
     <div class="row"><button class="btn" id="wn">오답노트 (${wn})</button><button class="btn" id="hist">응시 기록 (${db.attempts.length})</button></div>
+    ${installPanel()}
     ${LOCAL ? localSyncPanel() : driveSyncPanel()}
     <div class="muted" id="sync-status" style="margin-top:6px"></div>
   </div>`;
@@ -284,6 +285,7 @@ function viewHome() {
   });
   root.querySelectorAll('[data-reset]').forEach(b => b.onclick = () => confirmBox('진행 중인 응시 기록(답안·메모·필기)을 삭제할까요?', '삭제', () => { delete db.sessions[b.dataset.reset]; save(); go('home'); }));
   root.querySelector('#wn').onclick = () => go('wrongNote');
+  const ib = root.querySelector('#installBtn'); if (ib) ib.onclick = installApp;
   root.querySelector('#hist').onclick = () => go('history');
 }
 
@@ -402,6 +404,7 @@ function viewExam({ examId, index }) {
         <span class="box">전체문제<span class="num" style="color:#222">${qs.length}</span></span>
         <span class="box">남은문제<span class="num" id="remQ">${unansweredCount()}</span></span>
         <span class="timer" id="timer">${S.timeUnlimited ? '∞' : fmt(S.remainingSec)}</span>
+        <button class="pause-btn" id="pauseBtn" title="일시정지 (시간이 멈추고 문제가 가려집니다)">⏸ 일시정지</button>
       </div></div>`;
   }
 
@@ -476,7 +479,30 @@ function viewExam({ examId, index }) {
     root.querySelector('#tChk').onclick = () => { S.checks[q.id] ? delete S.checks[q.id] : (S.checks[q.id] = true); save(); render(); };
     root.querySelector('#tMemo').onclick = () => openMemo(q);
     root.querySelector('#tCalc').onclick = openCalc;
+    root.querySelector('#pauseBtn').onclick = pauseExam;
     setupDraw(q);
+  }
+
+  // ---- 일시정지: 시간을 멈추고 문제를 가린 뒤 바로 저장(동기화)해서 다른 기기에서도 이어 풀 수 있게 ----
+  function pauseExam() {
+    stopTimer();
+    if (!S.paused) { S.paused = true; S.pausedAt = Date.now(); save(); try { Sync.push && Sync.push(); } catch (e) {} }
+    showPaused();
+  }
+  function showPaused() {
+    modalRoot.innerHTML = '';
+    const solved = qs.filter(x => S.answers[x.id]).length;
+    const where = !LOCAL && GDrive.enabled && !GDrive.needLogin ? 'Google Drive에 저장했습니다. 다른 컴퓨터·태블릿에서 이 회차를 열면 여기서부터 이어서 풉니다.'
+      : '이 기기에 저장했습니다. 나중에 홈에서 「이어 풀기」를 누르면 여기서부터 이어서 풉니다.';
+    const ov = h(`<div class="pause-screen"><div class="box">
+      <div class="pz-ic">⏸</div><h2>일시정지</h2>
+      <div class="pz-stat"><span>남은 시간 <b>${S.timeUnlimited ? '무제한' : fmt(S.remainingSec)}</b></span><span>푼 문제 <b>${solved} / ${qs.length}</b></span><span>${S.cur + 1}번에서 멈춤</span></div>
+      <div class="muted" style="line-height:1.6">${where}</div>
+      <div class="row" style="justify-content:center;margin-top:18px"><button class="btn" id="pzHome">홈으로 나가기</button><button class="btn primary" id="pzGo">이어서 풀기</button></div>
+    </div></div>`).firstChild;
+    modalRoot.appendChild(ov);
+    ov.querySelector('#pzGo').onclick = () => { ov.remove(); S.paused = false; delete S.pausedAt; save(); startTick(); };
+    ov.querySelector('#pzHome').onclick = () => go('home');
   }
 
   // ---- 밑줄(필기) ----
@@ -525,7 +551,9 @@ function viewExam({ examId, index }) {
   }
 
   // ---- 타이머 ----
-  if (!S.timeUnlimited) {
+  function startTick() {
+    stopTimer();
+    if (S.timeUnlimited) return;
     timerId = setInterval(() => {
       S.remainingSec -= 1;
       const t = document.getElementById('timer');
@@ -535,6 +563,7 @@ function viewExam({ examId, index }) {
     }, 1000);
   }
   render();
+  if (S.paused) showPaused(); else startTick();
 }
 
 // =====================================================
@@ -775,6 +804,69 @@ function openCalc() {
     });
   });
 }
+
+// =====================================================
+// 앱으로 설치 (PWA) — 갈래와 같은 방식: 설치 바 + 홈의 설치 패널 + 안드로이드/삼성 인터넷 안내
+// =====================================================
+let installEvt = null;
+const MOBILE = /android/i.test(navigator.userAgent);
+const INSTALL_HIDE = 'res-cbt-install-hidden';
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const canInstall = () => !LOCAL && location.protocol === 'https:';
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; showInstallBar(); if (curView === 'home') go('home'); });
+window.addEventListener('appinstalled', () => { installEvt = null; document.getElementById('installBar')?.remove(); toast('앱으로 설치했습니다. 홈 화면(앱 목록)에서 열어 보세요'); if (curView === 'home') go('home'); });
+
+function installPanel() {
+  if (!canInstall() || installed()) return '';
+  return `<div class="install-panel"><img src="icons/icon-192.png" alt=""><div><b>앱으로 설치</b><span class="muted">홈 화면·바탕화면에 앱으로 추가 (갤럭시 탭·폰, PC Chrome/Edge)</span></div><button class="btn primary" id="installBtn">설치</button></div>`;
+}
+function showInstallBar() {
+  if (!canInstall() || installed() || document.getElementById('installBar') || localStorage.getItem(INSTALL_HIDE)) return;
+  if (!MOBILE && !installEvt) return;
+  if (curView === 'exam') return; // 시험 중에는 띄우지 않음
+  const bar = h(`<div id="installBar" class="install-bar"><img src="icons/icon-192.png" alt=""><div><b>RES 모의고사를 앱으로 설치</b><small>홈 화면에서 바로 열고, 받아 둔 회차는 오프라인에서도 풀어요</small></div>
+    <button class="btn primary" data-act="install">설치</button><button class="x" data-act="install-x" aria-label="닫기">✕</button></div>`).firstChild;
+  bar.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    if (b.dataset.act === 'install') installApp();
+    else { localStorage.setItem(INSTALL_HIDE, '1'); bar.remove(); }
+  });
+  document.body.append(bar);
+}
+async function installApp() {
+  if (installed()) return toast('이미 앱으로 실행 중입니다');
+  if (installEvt) {
+    installEvt.prompt();
+    const r = await installEvt.userChoice.catch(() => null);
+    if (r && r.outcome === 'accepted') document.getElementById('installBar')?.remove();
+    installEvt = null;
+    return;
+  }
+  const samsung = /SamsungBrowser/i.test(navigator.userAgent);
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const steps = samsung
+    ? `<li>주소창 오른쪽의 <b>⬇ 설치 아이콘</b>을 누르거나</li><li>아래 <b>≡ 메뉴 → 현재 페이지 추가 → 홈 화면</b></li><li><b>추가</b>를 누르면 홈 화면에 RES 모의고사 아이콘이 생겨요</li>`
+    : ios
+    ? `<li>Safari 아래(또는 위)의 <b>공유 버튼 ⬆</b>을 누르세요</li><li><b>홈 화면에 추가</b>를 누르세요</li><li>홈 화면에 RES 모의고사 아이콘이 생겨요</li>`
+    : MOBILE
+    ? `<li>Chrome 오른쪽 위 <b>⋮ 메뉴</b>를 누르세요</li><li><b>앱 설치</b> (또는 <b>홈 화면에 추가 → 설치</b>)를 누르세요</li><li>홈 화면·앱 서랍에 RES 모의고사 아이콘이 생겨요</li>`
+    : `<li>Chrome/Edge 주소창 오른쪽의 <b>설치 아이콘(⊕ 또는 모니터 모양)</b>을 누르거나</li><li><b>⋮ 메뉴 → 전송, 저장, 공유 → 페이지를 앱으로 설치</b>(Edge: <b>… → 앱 → 이 사이트를 앱으로 설치</b>)</li><li>바탕화면·시작 메뉴에 RES 모의고사 앱이 생겨요</li>`;
+  modal(`<h3>앱으로 설치</h3><ol class="install-steps">${steps}</ol>
+    <div class="muted" style="line-height:1.6">설치하면 주소창 없이 시험 화면 전체를 쓰고, 한 번 연 회차는 인터넷이 없어도 풀 수 있어요. 기록은 Google 로그인으로 다른 기기와 동기화돼요.</div>
+    <div class="acts"><button class="btn primary" data-a="ok">확인</button></div>`, (m, close) => { m.querySelector('[data-a=ok]').onclick = close; });
+}
+if (canInstall() && 'serviceWorker' in navigator) {
+  // 새 버전이 화면을 넘겨받으면 한 번 새로고침(처음 설치 때와 시험 중에는 제외)
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded || curView === 'exam') return;
+    reloaded = true; location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+}
+setTimeout(showInstallBar, 1500);
 
 const VIEWS = { home: viewHome, intro: viewIntro, exam: viewExam, grid: viewGrid, preview: viewPreview, submitted: viewSubmitted, result: viewResult, review: viewReview, wrongNote: viewWrongNote, history: viewHistory };
 if (LOCAL) {

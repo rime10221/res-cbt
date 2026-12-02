@@ -113,3 +113,24 @@ table.list th { background: #f4f6f9; font-weight: 600; }
 .expl h4 { margin: 10px 0 4px; }
 .expl mark { background: #fff3b0; }
 .media-missing { color: #a15c00; font-size: 13px; }
+
+/* 일시정지 */
+.pause-btn { margin-left: 8px; border: 1px solid #c9ced6; background: #fff; border-radius: 6px; padding: 4px 10px; font-size: 14px; cursor: pointer; color: #333; }
+.pause-btn:hover { background: #f2f4f7; }
+.pause-screen { position: fixed; inset: 0; z-index: 200; background: #eef1f5; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.pause-screen .box { background: #fff; border-radius: 14px; box-shadow: 0 10px 40px rgba(0,0,0,.12); padding: 28px 26px; max-width: 440px; width: 100%; text-align: center; }
+.pause-screen h2 { margin: 6px 0 14px; }
+.pause-screen .pz-ic { font-size: 40px; color: #3b6fd8; }
+.pause-screen .pz-stat { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: center; margin-bottom: 14px; color: #444; }
+
+/* 앱으로 설치 (갈래와 같은 방식) */
+.install-bar { position: fixed; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top)); z-index: 150; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 12px; border-radius: 16px; background: rgba(255,255,255,.96); box-shadow: 0 8px 30px rgba(0,0,0,.15); max-width: 520px; margin: 0 auto; }
+.install-bar img, .install-panel img { width: 44px; height: 44px; border-radius: 11px; flex: none; }
+.install-bar div, .install-panel div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.install-bar b { font-size: 15px; }
+.install-bar small { color: #777; font-size: 12.5px; }
+.install-bar .x { border: 0; background: none; color: #999; font-size: 15px; padding: 6px; cursor: pointer; }
+.install-panel { display: flex; align-items: center; gap: 14px; border: 1px solid #e3e6ea; border-radius: 12px; padding: 12px 14px; margin: 18px 0 4px; }
+.install-panel b { font-size: 16px; }
+.install-steps { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 8px; line-height: 1.6; text-align: left; }
+@media (display-mode: standalone) { .install-panel, .install-bar { display: none !important; } }
