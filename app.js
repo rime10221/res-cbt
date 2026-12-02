@@ -667,7 +667,7 @@ function buildAttempt(examId) {
   const answers = {}; let correct = 0;
   qs.forEach(q => { answers[q.id] = S.answers[q.id] || 0; if (answers[q.id] === q.answer) correct++; });
   const used = S.timeUnlimited ? null : ex.durationMin * 60 - S.remainingSec;
-  return { examId, at: S.startedAt, finishedAt: Date.now(), answers, checks: { ...S.checks }, correct, total: qs.length, usedSec: used };
+  return { examId, at: S.startedAt, finishedAt: Date.now(), answers, checks: { ...S.checks }, memos: { ...S.memos }, correct, total: qs.length, usedSec: used };
 }
 function storeAttempt(examId) {
   const a = buildAttempt(examId);
@@ -726,7 +726,7 @@ function viewResult({ attemptAt }) {
     <div class="row" style="justify-content:space-between"><h1 style="margin:0">${esc(ex.title)} 결과</h1><button class="btn" id="home">홈</button></div>
     <div class="muted">${new Date(a.at).toLocaleString('ko-KR')}${a.usedSec != null ? ` · 소요 ${fmt(a.usedSec)}` : ' · 시간 무제한'}</div>
     <div style="margin:16px 0"><span class="score-big">${a.correct}</span> / ${a.total} <span class="muted">(${Math.round(a.correct / a.total * 100)}%)</span></div>
-    <div class="row"><button class="btn primary" id="wrongAll">틀린 문제 모두 오답노트에 추가</button><button class="btn" id="reviewWrong">틀린 문제만 해설 보기</button></div>
+    <div class="row"><button class="btn primary" id="reviewAll">처음부터 해설 보기</button><button class="btn" id="reviewWrong">틀린 문제만 해설 보기</button><button class="btn" id="wrongAll">틀린 문제 모두 오답노트에 추가</button></div>
     <h2>과목별</h2><table class="list"><thead><tr><th>과목</th><th>정답</th><th>정답률</th><th></th></tr></thead><tbody>${subjRows}</tbody></table>
     <h2>단원별</h2><table class="list"><thead><tr><th>과목</th><th>단원</th><th>정답</th><th></th></tr></thead><tbody>${chapRows}</tbody></table>
     <h2>문항별 (누르면 해설)</h2><table class="list"><thead><tr><th>#</th><th>과목</th><th>단원</th><th>내 답</th><th>정답</th><th></th></tr></thead><tbody>${qRows}</tbody></table>
@@ -735,6 +735,7 @@ function viewResult({ attemptAt }) {
   root.querySelectorAll('[data-i]').forEach(r => r.onclick = () => go('review', { attemptAt, list: qs.map(q => q.id), index: +r.dataset.i }));
   const wrongIds = qs.filter(q => a.answers[q.id] !== q.answer).map(q => q.id);
   root.querySelector('#wrongAll').onclick = () => { wrongIds.forEach(id => db.wrongNote[id] = db.wrongNote[id] || { addedAt: Date.now(), examId: a.examId }); save(); toast(`${wrongIds.length}문항 추가`); viewResult({ attemptAt }); };
+  root.querySelector('#reviewAll').onclick = () => go('review', { attemptAt, list: qs.map(q => q.id), index: 0 });
   root.querySelector('#reviewWrong').onclick = () => wrongIds.length ? go('review', { attemptAt, list: wrongIds, index: 0 }) : toast('틀린 문제가 없습니다.');
 }
 
@@ -750,6 +751,8 @@ function viewReview({ attemptAt, list, index, from }) {
   }).join('');
   const inNote = !!db.wrongNote[q.id];
   const memo = db.wrongNote[q.id] && db.wrongNote[q.id].memo || '';
+  // 시험 중 메모장: 이 응시의 메모, 오답노트에서 볼 때는 가장 최근 응시의 메모
+  const examMemo = a ? (a.memos || {})[q.id] : ((db.attempts.slice().reverse().find(x => x.memos && x.memos[q.id]) || {}).memos || {})[q.id];
   root.innerHTML = `<div class="page" style="padding-bottom:90px">
     <div class="row" style="justify-content:space-between"><b>${index + 1} / ${list.length}</b><button class="btn" id="back">목록으로</button></div>
     <div class="meta">${esc(q.subject)} · ${esc(q.chapter || '')} · 출처: ${esc(q.source || '-')}</div>
@@ -757,6 +760,7 @@ function viewReview({ attemptAt, list, index, from }) {
     ${(q.images || []).map(s => `<img class="q-img" src="${esc(s)}" alt="">`).join('')}
     ${choices}
     ${a ? `<div style="margin-top:8px">${my === q.answer ? '<span class="mark-o">정답입니다</span>' : `<span class="mark-x">오답</span> (내 답: ${my || '미응답'})`}</div>` : ''}
+    ${examMemo ? `<div class="expl memo"><h4>시험 중 내 메모</h4>${esc(examMemo)}</div>` : ''}
     ${q.revision ? `<div class="expl revised"><h4>${q.revised === 'revise' ? '수정 문항 (현행 지침·오류 반영)' : '개정 안내'}</h4>${esc(q.revision)}</div>` : ''}
     <div class="expl"><h4>해설</h4>${q.explanation ? qh(q, q.explanation) : '해설 없음'}</div>
     ${q.addedNote ? `<div class="expl added"><h4>보충 (Claude 추가)</h4>${esc(q.addedNote)}</div>` : ''}

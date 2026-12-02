@@ -1,7 +1,7 @@
 // 오프라인 지원(갈래와 같은 방식): 앱 파일은 캐시 우선 + 백그라운드 갱신.
 // Google API·Drive(문제 팩)는 다른 출처라 건드리지 않는다 — 문제 팩은 앱이 IndexedDB에 따로 저장.
 // CACHE 이름의 버전은 tools/build_web.py가 빌드할 때마다 바꾼다.
-const CACHE = 'res-cbt-09c6a00dcc';
+const CACHE = 'res-cbt-dc82f9b466';
 const ASSETS = [
   './', 'index.html', 'style.css', 'app.js', 'gdrive.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-touch-icon.png',

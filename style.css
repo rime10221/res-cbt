@@ -147,3 +147,5 @@ details.folder > table.list { margin: 0; border-top: 1px solid #e3e6ea; }
 .expl.revised { border-left-color: #8e24aa; background: #f8f1fb; }
 .expl details.orig { margin-top: 12px; border-top: 1px dashed #b0bec5; padding-top: 8px; }
 .expl details.orig summary { cursor: pointer; color: #555; font-weight: 600; }
+
+.expl.memo { border-left: 4px solid #f9a825; background: #fffde7; white-space: pre-wrap; }
