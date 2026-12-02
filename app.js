@@ -227,7 +227,7 @@ async function go(view, params = {}) {
 // 홈
 // =====================================================
 function viewHome() {
-  const rows = EXAMS.map(ex => {
+  const row = ex => {
     const n = LOCAL ? qsOf(ex).length : (ex.count || ex.questionIds.length);
     const s = db.sessions[ex.id];
     const atts = db.attempts.filter(a => a.examId === ex.id);
@@ -242,13 +242,26 @@ function viewHome() {
         ${last ? `<button class="btn" data-result="${esc(ex.id)}">결과</button>` : ''}
         ${s ? `<button class="btn danger" data-reset="${esc(ex.id)}">진행 취소</button>` : ''}
       </td></tr>`;
+  };
+  // 폴더(group)별로 접어서 보여 준다. 펼침 상태는 기기에 기억, 진행 중인 시험이 있는 폴더는 항상 펼침
+  const groups = [];
+  EXAMS.forEach(ex => { const g = ex.group || '실전 모의고사'; let o = groups.find(x => x.g === g); if (!o) groups.push(o = { g, list: [] }); o.list.push(ex); });
+  let openSet; try { openSet = new Set(JSON.parse(localStorage.getItem('res-cbt-open-folders') || '[]')); } catch { openSet = new Set(); }
+  const folders = groups.map(({ g, list }) => {
+    const done = list.filter(ex => db.attempts.some(a => a.examId === ex.id)).length;
+    const live = list.filter(ex => db.sessions[ex.id]).length;
+    const open = openSet.has(g) || live > 0 || groups.length === 1;
+    return `<details class="folder" data-g="${esc(g)}" ${open ? 'open' : ''}>
+      <summary><span class="f-name">📁 ${esc(g)}</span><span class="muted">${list.length}회 · 응시 ${done}/${list.length}${live ? ` · <span class="badge warn">진행 중 ${live}</span>` : ''}</span></summary>
+      <table class="list"><thead><tr><th>제목</th><th>문항</th><th>시간(분)</th><th>최근 점수</th><th></th></tr></thead><tbody>${list.map(row).join('')}</tbody></table>
+    </details>`;
   }).join('');
   const wn = Object.keys(db.wrongNote).length;
   root.innerHTML = `<div class="page">
     <h1>RES 실전 모의고사 (CBT)</h1>
     <div class="muted">개인 학습용</div>
-    <h2>모의고사 목록</h2>
-    <table class="list"><thead><tr><th>제목</th><th>문항</th><th>시간(분)</th><th>최근 점수</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="5">등록된 모의고사가 없습니다.</td></tr>'}</tbody></table>
+    <h2>시험 목록</h2>
+    ${folders || '<p class="muted">등록된 시험이 없습니다.</p>'}
     <h2>복습</h2>
     <div class="row"><button class="btn" id="wn">오답노트 (${wn})</button><button class="btn" id="hist">응시 기록 (${db.attempts.length})</button></div>
     ${installPanel()}
@@ -275,6 +288,10 @@ function viewHome() {
     try { const r = JSON.parse(await e.target.files[0].text()); db = Sync.merge(db, r); save(); toast('기록을 합쳤습니다'); go('home'); }
     catch (err) { toast('파일을 읽을 수 없습니다'); }
   };
+  root.querySelectorAll('details.folder').forEach(d => d.ontoggle = () => {
+    d.open ? openSet.add(d.dataset.g) : openSet.delete(d.dataset.g);
+    try { localStorage.setItem('res-cbt-open-folders', JSON.stringify([...openSet])); } catch {}
+  });
   root.querySelectorAll('[data-start]').forEach(b => b.onclick = () => {
     const id = b.dataset.start;
     db.sessions[id] ? go('exam', { examId: id }) : go('intro', { examId: id });
@@ -740,6 +757,7 @@ function viewReview({ attemptAt, list, index, from }) {
     ${(q.images || []).map(s => `<img class="q-img" src="${esc(s)}" alt="">`).join('')}
     ${choices}
     ${a ? `<div style="margin-top:8px">${my === q.answer ? '<span class="mark-o">정답입니다</span>' : `<span class="mark-x">오답</span> (내 답: ${my || '미응답'})`}</div>` : ''}
+    ${q.revision ? `<div class="expl revised"><h4>${q.revised === 'revise' ? '수정 문항 (현행 지침·오류 반영)' : '개정 안내'}</h4>${esc(q.revision)}</div>` : ''}
     <div class="expl"><h4>해설</h4>${q.explanation ? qh(q, q.explanation) : '해설 없음'}</div>
     ${q.addedNote ? `<div class="expl added"><h4>보충 (Claude 추가)</h4>${esc(q.addedNote)}</div>` : ''}
     <div style="margin-top:16px"><button class="btn ${inNote ? 'danger' : 'primary'}" id="note">${inNote ? '오답노트에서 빼기' : '오답노트에 추가'}</button></div>

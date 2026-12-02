@@ -134,3 +134,16 @@ table.list th { background: #f4f6f9; font-weight: 600; }
 .install-panel b { font-size: 16px; }
 .install-steps { margin: 4px 0 8px; padding-left: 20px; display: grid; gap: 8px; line-height: 1.6; text-align: left; }
 @media (display-mode: standalone) { .install-panel, .install-bar { display: none !important; } }
+
+/* 홈 폴더 */
+details.folder { border: 1px solid #d6dbe1; border-radius: 8px; margin: 10px 0; background: #fff; }
+details.folder > summary { cursor: pointer; padding: 12px 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; list-style: none; font-size: 16px; }
+details.folder > summary::-webkit-details-marker { display: none; }
+details.folder > summary::after { content: '▸'; color: #888; margin-left: 4px; }
+details.folder[open] > summary::after { content: '▾'; }
+details.folder .f-name { font-weight: 700; flex: 1; }
+details.folder > table.list { margin: 0; border-top: 1px solid #e3e6ea; }
+/* 수정 문항 안내 · 원 해설 */
+.expl.revised { border-left-color: #8e24aa; background: #f8f1fb; }
+.expl details.orig { margin-top: 12px; border-top: 1px dashed #b0bec5; padding-top: 8px; }
+.expl details.orig summary { cursor: pointer; color: #555; font-weight: 600; }
