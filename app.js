@@ -41,7 +41,12 @@ const FolderSync = (() => {
     const other = base === remote ? local : remote;
     const out = Object.assign({ sessions: {}, attempts: [], wrongNote: {}, profile: {} }, JSON.parse(JSON.stringify(base)));
     const seen = new Set(out.attempts.map(a => a.at));
-    (other.attempts || []).forEach(a => { if (!seen.has(a.at)) { out.attempts.push(a); seen.add(a.at); } });
+    (other.attempts || []).forEach(a => {
+      if (!seen.has(a.at)) { out.attempts.push(a); seen.add(a.at); return; }
+      // 같은 응시인데 한쪽에만 시험 중 메모가 있으면 합친다(이전 버전은 메모를 저장하지 않았음)
+      const mine = out.attempts.find(x => x.at === a.at);
+      if (a.memos && Object.keys(a.memos).length) mine.memos = Object.assign({}, a.memos, mine.memos || {});
+    });
     out.attempts.sort((x, y) => x.at - y.at);
     return out;
   }
