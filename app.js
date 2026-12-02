@@ -168,6 +168,8 @@ const Sync = LOCAL ? FolderSync : DriveSync;
 
 // ---------------- 유틸 ----------------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// 문제 본문: q.html 이면 빌드 단계(tools/build_exams.py)에서 허용 태그만 남긴 HTML이므로 그대로, 아니면 텍스트로
+const qh = (q, s) => q.html ? String(s ?? '') : esc(s);
 const h = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content; };
 const fmt = s => { s = Math.max(0, Math.floor(s)); const p = n => String(n).padStart(2, '0'); return `${Math.floor(s / 3600)}:${p(Math.floor(s % 3600 / 60))}:${p(s % 60)}`; };
 const examById = id => EXAMS.find(e => e.id === id);
@@ -417,13 +419,13 @@ function viewExam({ examId, index }) {
     const choices = q.choices.map((c, i) => {
       const n = i + 1;
       return `<div class="choice ${ans === n ? 'sel' : ''} ${strikes.includes(n) ? 'struck' : ''}" data-n="${n}">
-        <span class="circ">${n}</span><span class="txt">${esc(c)}</span>
+        <span class="circ">${n}</span><span class="txt">${qh(q, c)}</span>
         <button class="xbtn" data-x="${n}">오답<br>체크</button></div>`;
     }).join('');
     const modeLabel = { all: ['이전문제', '다음문제'], unanswered: ['이전안푼문제', '다음안푼문제'], checked: ['이전체크문제', '다음체크문제'] }[S.navMode];
     root.innerHTML = `${header()}
       <div class="q-wrap" id="qwrap">
-        <div class="q-stem">${S.checks[q.id] ? '<span class="checkmark">✓</span>' : ''}<span class="qno">${S.cur + 1}.</span> ${esc(q.stem)}</div>
+        <div class="q-stem">${S.checks[q.id] ? '<span class="checkmark">✓</span>' : ''}<span class="qno">${S.cur + 1}.</span> <div class="stem-body">${qh(q, q.stem)}</div></div>
         ${imgs}
         <div id="choices">${choices}</div>
         <div class="muted" style="text-align:center;margin-top:14px">${esc(q.subject)} · ${S.cur + 1} / ${qs.length}</div>
@@ -596,9 +598,9 @@ function viewPreview({ examId, subject }) {
   const S = db.sessions[examId];
   const items = qs.map((q, i) => ({ q, i })).filter(o => o.q.subject === subject).map(o => `
     <div style="border-bottom:1px solid #e3e6ea;padding:14px 0">
-      <div class="q-stem" style="margin-bottom:8px"><b>${o.i + 1}.</b> ${esc(o.q.stem)}</div>
+      <div class="q-stem" style="margin-bottom:8px"><b>${o.i + 1}.</b> <div class="stem-body">${qh(o.q, o.q.stem)}</div></div>
       ${(o.q.images || []).map(s => `<img class="q-img" src="${esc(s)}" alt="">`).join('')}
-      <div style="font-size:14px;line-height:1.7">${o.q.choices.map((c, k) => `${k + 1}) ${esc(c)}`).join('<br>')}</div>
+      <div style="font-size:14px;line-height:1.7">${o.q.choices.map((c, k) => `${k + 1}) ${qh(o.q, c)}`).join('<br>')}</div>
       <button class="btn" style="margin-top:8px" data-i="${o.i}">문제보기</button>
     </div>`).join('');
   root.innerHTML = `<div class="exam-head"><div class="t">${esc(ex.title)} · ${esc(subject)} 미리보기</div><div class="stat"><span class="timer">${S.timeUnlimited ? '∞' : fmt(S.remainingSec)}</span></div></div>
@@ -698,18 +700,18 @@ function viewReview({ attemptAt, list, index, from }) {
   const choices = q.choices.map((c, i) => {
     const n = i + 1;
     const cls = n === q.answer ? 'correct' : (n === my ? 'wrong' : '');
-    return `<div class="choice ${cls}"><span class="circ">${n}</span><span class="txt">${esc(c)}</span>${n === q.answer ? '<span class="mark-o">정답</span>' : n === my ? '<span class="mark-x">내 답</span>' : ''}</div>`;
+    return `<div class="choice ${cls}"><span class="circ">${n}</span><span class="txt">${qh(q, c)}</span>${n === q.answer ? '<span class="mark-o">정답</span>' : n === my ? '<span class="mark-x">내 답</span>' : ''}</div>`;
   }).join('');
   const inNote = !!db.wrongNote[q.id];
   const memo = db.wrongNote[q.id] && db.wrongNote[q.id].memo || '';
   root.innerHTML = `<div class="page" style="padding-bottom:90px">
     <div class="row" style="justify-content:space-between"><b>${index + 1} / ${list.length}</b><button class="btn" id="back">목록으로</button></div>
     <div class="meta">${esc(q.subject)} · ${esc(q.chapter || '')} · 출처: ${esc(q.source || '-')}</div>
-    <div class="q-stem">${esc(q.stem)}</div>
+    <div class="q-stem"><div class="stem-body">${qh(q, q.stem)}</div></div>
     ${(q.images || []).map(s => `<img class="q-img" src="${esc(s)}" alt="">`).join('')}
     ${choices}
     ${a ? `<div style="margin-top:8px">${my === q.answer ? '<span class="mark-o">정답입니다</span>' : `<span class="mark-x">오답</span> (내 답: ${my || '미응답'})`}</div>` : ''}
-    <div class="expl"><h4>해설</h4>${esc(q.explanation || '해설 없음')}</div>
+    <div class="expl"><h4>해설</h4>${q.explanation ? qh(q, q.explanation) : '해설 없음'}</div>
     ${q.addedNote ? `<div class="expl added"><h4>보충 (Claude 추가)</h4>${esc(q.addedNote)}</div>` : ''}
     <div style="margin-top:16px"><button class="btn ${inNote ? 'danger' : 'primary'}" id="note">${inNote ? '오답노트에서 빼기' : '오답노트에 추가'}</button></div>
     ${inNote ? `<div style="margin-top:10px"><textarea id="nmemo" placeholder="내 메모 (왜 틀렸는지, 외울 포인트)" style="width:100%;height:90px;font-family:inherit;font-size:14px;padding:8px">${esc(memo)}</textarea></div>` : ''}

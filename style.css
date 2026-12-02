@@ -103,3 +103,13 @@ table.list th { background: #f4f6f9; font-weight: 600; }
 .meta { font-size: 12.5px; color: #666; margin-bottom: 10px; }
 .done-box { text-align: center; padding: 60px 20px; }
 .done-box .msg { font-size: 20px; font-weight: 700; margin-bottom: 30px; }
+
+/* 사이트 원문 HTML(표·인라인 이미지) */
+.stem-body { display: inline; }
+.stem-body p, .expl p { margin: 0 0 6px; }
+.stem-body table, .expl table, .choice .txt table { border-collapse: collapse; margin: 8px 0; font-size: 14px; max-width: 100%; }
+.stem-body td, .stem-body th, .expl td, .expl th { border: 1px solid #c9ced6; padding: 4px 8px; vertical-align: top; }
+.stem-body img, .expl img, .choice .txt img { display: block; max-width: 100%; height: auto; margin: 8px auto; }
+.expl h4 { margin: 10px 0 4px; }
+.expl mark { background: #fff3b0; }
+.media-missing { color: #a15c00; font-size: 13px; }
