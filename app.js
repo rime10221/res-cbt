@@ -106,13 +106,61 @@ const cache = {
   async get(k) { const d = await this.open(); return new Promise((res, rej) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
   async set(k, v) { const d = await this.open(); return new Promise((res, rej) => { const tx = d.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); }); },
 };
+// ---------------- 공유 문제팩: 저장소 shared/ 폴더의 암호화된 팩 (tools/encrypt_packs.mjs 로 만듦) ----------------
+// 비밀번호는 기기에서 한 번만 입력 → 만든 키를 이 기기에 저장. 켜 두면 Google 로그인 없이도 문제를 받는다.
+const Shared = (() => {
+  const KEY = 'res-cbt-shared';
+  let st; try { st = Object.assign({ on: false, key: '' }, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { st = { on: false, key: '' }; }
+  const save = () => localStorage.setItem(KEY, JSON.stringify(st));
+  let aesKey = null;
+  const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  const b64e = buf => { let s = ''; new Uint8Array(buf).forEach(c => { s += String.fromCharCode(c); }); return btoa(s); };
+  const wrongPw = () => Object.assign(new Error('공유 문제팩 비밀번호가 바뀌었습니다. 홈에서 비밀번호를 다시 입력해 주세요.'), { needPassword: true });
+  async function fetchBin(name) {
+    const r = await fetch('shared/' + name, { cache: 'no-cache' });
+    if (!r.ok) throw new Error(`공유 문제팩 shared/${name} 를 받지 못했습니다 (${r.status})`);
+    return r.arrayBuffer();
+  }
+  async function open(buf, key) {
+    const b = new Uint8Array(buf);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, key, b.subarray(12));
+    return JSON.parse(await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+  }
+  async function read(name) {
+    if (!st.key) throw wrongPw();
+    aesKey = aesKey || await crypto.subtle.importKey('raw', b64d(st.key), 'AES-GCM', false, ['decrypt']);
+    const buf = await fetchBin(name);
+    try { return await open(buf, aesKey); }
+    catch (e) { if (e.name === 'OperationError') { st.key = ''; aesKey = null; save(); throw wrongPw(); } throw e; }
+  }
+  // 비밀번호 확인(목록 파일을 열어 봄) 후 키 저장. 열린 목록을 돌려준다
+  async function unlock(password) {
+    const r = await fetch('shared/meta.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error('저장소에 공유 문제팩이 없습니다');
+    const m = await r.json();
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64d(m.salt), iterations: m.iter }, base, { name: 'AES-GCM', length: 256 }, true, ['decrypt']);
+    let idx;
+    try { idx = await open(await fetchBin('i.bin'), key); }
+    catch (e) { throw e.name === 'OperationError' ? new Error('비밀번호가 맞지 않습니다') : e; }
+    st.key = b64e(await crypto.subtle.exportKey('raw', key)); st.on = true; aesKey = null; save();
+    return idx;
+  }
+  return {
+    get on() { return !LOCAL && st.on; }, get unlocked() { return !!st.key; },
+    read, unlock, setOn(v) { st.on = !!v; save(); },
+  };
+})();
+
 const Content = {
   loaded: new Set(),
   has(ids) { return LOCAL || ids.every(id => this.loaded.has(id)); },
   // 모의고사 목록(res-index.json). remote=true 면 드라이브에서 새로 받음
   async loadIndex(remote) {
-    let idx = await cache.get('index').catch(() => null);
-    if (remote) { const r = await GDrive.readJson('res-index.json'); if (r) { idx = r; await cache.set('index', r); } }
+    // 공유 문제팩과 내 드라이브 문제팩은 목록을 따로 저장(스위치를 바꿔도 서로 섞이지 않게)
+    const ck = Shared.on ? 'index:shared' : 'index';
+    let idx = await cache.get(ck).catch(() => null);
+    if (remote) { const r = Shared.on ? await Shared.read('i.bin') : await GDrive.readJson('res-index.json'); if (r) { idx = r; await cache.set(ck, r); } }
     if (idx) EXAMS = idx.exams;
     return !!idx;
   },
@@ -123,7 +171,7 @@ const Content = {
       const ex = examById(id); if (!ex) continue;
       let pack = await cache.get('pack:' + id).catch(() => null);
       if (!pack || pack.version !== ex.version) {
-        pack = await GDrive.readJson(ex.pack);
+        pack = Shared.on ? await Shared.read(ex.file) : await GDrive.readJson(ex.pack);
         if (!pack) throw new Error(`드라이브에 ${ex.pack} 파일이 없습니다`);
         await cache.set('pack:' + id, pack);
       }
@@ -179,6 +227,7 @@ const h = (html) => { const t = document.createElement('template'); t.innerHTML 
 const fmt = s => { s = Math.max(0, Math.floor(s)); const p = n => String(n).padStart(2, '0'); return `${Math.floor(s / 3600)}:${p(Math.floor(s % 3600 / 60))}:${p(s % 60)}`; };
 const examById = id => EXAMS.find(e => e.id === id);
 const qsOf = exam => exam.questionIds.map(id => QMAP[id]).filter(Boolean);
+const examOfQ = id => { const e = EXAMS.find(x => (x.questionIds || []).includes(id)); return e ? e.id : undefined; };
 function toast(msg) {
   const el = h(`<div style="position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#333;color:#fff;padding:10px 16px;border-radius:6px;z-index:99;font-size:14px">${esc(msg)}</div>`).firstChild;
   document.body.appendChild(el); setTimeout(() => el.remove(), 2200);
@@ -210,6 +259,8 @@ function examsNeeded(view, p) {
   if (p.examId) return [p.examId];
   if (p.attemptAt) { const a = db.attempts.find(x => x.at === p.attemptAt); return a ? [a.examId] : []; }
   if (view === 'wrongNote' || p.from === 'wrongNote') return [...new Set(Object.values(db.wrongNote).map(w => w.examId).filter(Boolean))];
+  if (view === 'retry') return db.retry ? db.retry.exams || [] : [];
+  if (view === 'retryResult' || p.from === 'retry') return db.retryLast ? db.retryLast.exams || [] : [];
   return [];
 }
 async function go(view, params = {}) {
@@ -270,12 +321,13 @@ function viewHome() {
     <h2>복습</h2>
     <div class="row"><button class="btn" id="wn">오답노트 (${wn})</button><button class="btn" id="hist">응시 기록 (${db.attempts.length})</button></div>
     ${installPanel()}
+    ${LOCAL ? '' : sharedPanel()}
     ${LOCAL ? localSyncPanel() : driveSyncPanel()}
     <div class="muted" id="sync-status" style="margin-top:6px"></div>
   </div>`;
   Sync.renderBadge();
   const $ = sel => root.querySelector(sel);
-  if (!LOCAL) bindDrivePanel($);
+  if (!LOCAL) { bindDrivePanel($); bindSharedPanel($); }
   else if (Sync.supported) {
     $('#sync-connect').onclick = () => Sync.connect().then(() => go('home')).catch(e => { if (e.name !== 'AbortError') toast('연결 실패: ' + e.message); });
     if (!Sync.connected) Sync.hasHandle().then(has => { if (has) $('#sync-resume').style.display = ''; });
@@ -326,6 +378,40 @@ function localSyncPanel() {
     </div>
 `;
 }
+function sharedPanel() {
+  const need = Shared.on && !Shared.unlocked;
+  return `<h2>문제팩</h2>
+    <div class="row"><label style="font-size:15px"><input type="checkbox" id="sh-on" ${Shared.on ? 'checked' : ''}> <b>공유 문제팩 사용</b></label>
+    ${need ? '<button class="btn primary" id="sh-pw">비밀번호 다시 입력</button>' : ''}</div>
+    <div class="muted" style="margin-top:4px;line-height:1.6">${Shared.on ? '모두가 같이 쓰는 공유 문제팩으로 풉니다(Google 로그인 없이도 문제를 받을 수 있음). 끄면 내 Google Drive에 올린 문제팩을 씁니다.' : '지금은 내 Google Drive에 올린 문제팩을 씁니다. 켜면 공유 문제팩을 씁니다(처음 한 번 비밀번호 입력).'}</div>`;
+}
+function bindSharedPanel($) {
+  const cb = $('#sh-on');
+  if (cb) cb.onchange = () => {
+    if (!cb.checked) { Shared.setOn(false); location.reload(); return; }
+    cb.checked = false;
+    if (Shared.unlocked) { Shared.setOn(true); location.reload(); } else askSharedPassword();
+  };
+  const pw = $('#sh-pw'); if (pw) pw.onclick = askSharedPassword;
+}
+function askSharedPassword() {
+  modal(`<h3>공유 문제팩 비밀번호</h3><div class="muted">이 기기에서 한 번만 입력하면 됩니다.</div>
+    <input id="sh-pass" type="password" autocomplete="current-password" style="width:100%;padding:9px;margin-top:10px;font-size:15px">
+    <div id="sh-err" style="color:#c62828;font-size:13px;margin-top:6px;min-height:18px"></div>
+    <div class="acts"><button class="btn" data-a="c">취소</button><button class="btn primary" data-a="ok">확인</button></div>`, (m, close) => {
+    const inp = m.querySelector('#sh-pass'), err = m.querySelector('#sh-err'), btn = m.querySelector('[data-a=ok]');
+    inp.focus();
+    const ok = async () => {
+      if (!inp.value.trim()) return;
+      btn.disabled = true; err.style.color = '#777'; err.textContent = '확인하는 중…';
+      try { const idx = await Shared.unlock(inp.value.trim()); await cache.set('index:shared', idx); close(); location.reload(); }
+      catch (e) { err.style.color = '#c62828'; err.textContent = e.message; btn.disabled = false; }
+    };
+    btn.onclick = ok;
+    inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
+    m.querySelector('[data-a=c]').onclick = close;
+  });
+}
 function driveSyncPanel() {
   const io = `<div class="row" style="margin-top:8px"><button class="btn" id="exp">기록 파일로 내보내기</button><button class="btn" id="imp">기록 파일 가져오기</button><input type="file" id="impf" accept=".json" style="display:none"></div>`;
   const adv = `<details style="margin-top:8px"><summary class="muted">고급: OAuth 클라이언트</summary><div class="muted" style="line-height:1.6">리디렉션 URI: <code>${esc(GDrive.redirectUri())}</code></div>
@@ -335,16 +421,17 @@ function driveSyncPanel() {
   else if (!GDrive.enabled || GDrive.needLogin) body = `<div class="muted" style="line-height:1.6">로그인하면 내 드라이브의 <b>ResCBT</b> 폴더에서 문제를 받고, 응시 기록·오답노트·진행 중 시험을 기기끼리 이어서 씁니다.</div>
     <div class="row" style="margin-top:8px"><button class="btn primary" id="g-login">${GDrive.needLogin ? '다시 로그인' : 'Google로 로그인'}</button></div>`;
   else body = `<div class="muted">${esc(GDrive.email)} · 내 드라이브/ResCBT</div>
-    <div class="row" style="margin-top:8px"><button class="btn" id="sync-now">지금 동기화</button><button class="btn" id="g-up">문제 팩 올리기</button><button class="btn" id="g-out">로그아웃</button>
+    <div class="row" style="margin-top:8px"><button class="btn" id="sync-now">지금 동기화</button><button class="btn" id="g-up">문제 팩 올리기</button>
+    <button class="btn" id="g-out">로그아웃</button>
     <input type="file" id="g-upf" accept=".json" multiple style="display:none"></div>
-    ${EXAMS.length ? '' : '<div class="muted" style="margin-top:6px">드라이브에 문제 팩이 없습니다. 문제 팩 파일(res-index.json, pack-*.json)이 있는 컴퓨터에서 「문제 팩 올리기」로 한 번 올려 주세요.</div>'}`;
+    ${EXAMS.length || Shared.on ? '' : '<div class="muted" style="margin-top:6px">드라이브에 문제 팩이 없습니다. 위의 「공유 문제팩 사용」을 켜거나, 문제 팩 파일(res-index.json, pack-*.json)이 있는 컴퓨터에서 「문제 팩 올리기」로 한 번 올려 주세요.</div>'}`;
   return `<h2>Google Drive 연결</h2>${body}${io}${adv}`;
 }
 function bindDrivePanel($) {
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
   on('#g-login', () => GDrive.login());
   on('#g-out', () => confirmBox('로그아웃할까요? (이 기기의 기록은 남아 있습니다)', '로그아웃', () => { GDrive.logout(); go('home'); }));
-  on('#sync-now', async () => { try { await Content.loadIndex(true); } catch (e) { DriveSync.note(e); } await DriveSync.pull(); go('home'); });
+  on('#sync-now', async () => { try { await Content.loadIndex(true); } catch (e) { Shared.on ? toast(e.message) : DriveSync.note(e); } await DriveSync.pull(); go('home'); });
   on('#g-cid-save', () => { GDrive.setClientId($('#g-cid').value); toast('저장했습니다. 다시 로그인해 주세요.'); go('home'); });
   on('#g-up', () => $('#g-upf').click());
   const up = $('#g-upf');
@@ -747,8 +834,10 @@ function viewResult({ attemptAt }) {
 // ---- 해설 보기 ----
 function viewReview({ attemptAt, list, index, from }) {
   const a = attemptAt ? db.attempts.find(x => x.at === attemptAt) : null;
+  // 오답노트 다시 풀기 결과에서 들어오면 그때 고른 답을 보여 준다
+  const r = from === 'retry' && db.retryLast ? db.retryLast : null;
   const q = QMAP[list[index]];
-  const my = a ? a.answers[q.id] : 0;
+  const my = r ? r.answers[q.id] || 0 : a ? a.answers[q.id] : 0;
   const choices = q.choices.map((c, i) => {
     const n = i + 1;
     const cls = n === q.answer ? 'correct' : (n === my ? 'wrong' : '');
@@ -764,7 +853,7 @@ function viewReview({ attemptAt, list, index, from }) {
     <div class="q-stem"><div class="stem-body">${qh(q, q.stem)}</div></div>
     ${(q.images || []).map(s => `<img class="q-img" src="${esc(s)}" alt="">`).join('')}
     ${choices}
-    ${a ? `<div style="margin-top:8px">${my === q.answer ? '<span class="mark-o">정답입니다</span>' : `<span class="mark-x">오답</span> (내 답: ${my || '미응답'})`}</div>` : ''}
+    ${a || r ? `<div style="margin-top:8px">${my === q.answer ? '<span class="mark-o">정답입니다</span>' : `<span class="mark-x">오답</span> (내 답: ${my || '미응답'})`}</div>` : ''}
     ${examMemo ? `<div class="expl memo"><h4>시험 중 내 메모</h4>${esc(examMemo)}</div>` : ''}
     ${q.revision ? `<div class="expl revised"><h4>${q.revised === 'revise' ? '수정 문항 (현행 지침·오류 반영)' : '개정 안내'}</h4>${esc(q.revision)}</div>` : ''}
     <div class="expl"><h4>해설</h4>${q.explanation ? qh(q, q.explanation) : '해설 없음'}</div>
@@ -778,8 +867,8 @@ function viewReview({ attemptAt, list, index, from }) {
   root.querySelector('#next').disabled = index >= list.length - 1;
   root.querySelector('#prev').onclick = () => { re(index - 1); window.scrollTo(0, 0); };
   root.querySelector('#next').onclick = () => { re(index + 1); window.scrollTo(0, 0); };
-  root.querySelector('#back').onclick = () => from === 'wrongNote' ? go('wrongNote') : go('result', { attemptAt });
-  root.querySelector('#note').onclick = () => { inNote ? delete db.wrongNote[q.id] : (db.wrongNote[q.id] = { addedAt: Date.now(), examId: a && a.examId }); save(); re(index); };
+  root.querySelector('#back').onclick = () => from === 'wrongNote' ? go('wrongNote') : from === 'retry' ? go('retryResult') : go('result', { attemptAt });
+  root.querySelector('#note').onclick = () => { inNote ? delete db.wrongNote[q.id] : (db.wrongNote[q.id] = { addedAt: Date.now(), examId: a ? a.examId : examOfQ(q.id) }); save(); re(index); };
   const nm = root.querySelector('#nmemo');
   if (nm) nm.onchange = () => { db.wrongNote[q.id].memo = nm.value; save(); };
 }
@@ -788,15 +877,154 @@ function viewReview({ attemptAt, list, index, from }) {
 function viewWrongNote() {
   const ids = Object.keys(db.wrongNote).filter(id => QMAP[id]);
   const bySubj = SUBJECTS.map(s => ({ s, ids: ids.filter(id => QMAP[id].subject === s) })).filter(o => o.ids.length);
+  const plain = s => String(s || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const tries = id => { const w = db.wrongNote[id]; return w.tries ? `<span class="badge ${w.lastOk ? '' : 'warn'}">다시 풀기 ${w.oks || 0}/${w.tries}</span>` : ''; };
+  const R = db.retry && db.retry.ids.some(id => QMAP[id]) ? db.retry : null;
   root.innerHTML = `<div class="page">
     <div class="row" style="justify-content:space-between"><h1 style="margin:0">오답노트 (${ids.length})</h1><button class="btn" id="home">홈</button></div>
-    ${ids.length ? `<div class="row" style="margin:14px 0"><button class="btn primary" id="all">전체 해설 보며 복습</button></div>` : '<p class="muted">아직 추가된 문제가 없습니다. 결과 화면에서 추가할 수 있습니다.</p>'}
-    ${bySubj.map(o => `<h2>${o.s} (${o.ids.length})</h2><table class="list"><tbody>${o.ids.map(id => `<tr data-id="${esc(id)}" style="cursor:pointer"><td style="width:120px">${esc(QMAP[id].chapter || '')}</td><td>${esc(QMAP[id].stem.slice(0, 70))}…</td></tr>`).join('')}</tbody></table>`).join('')}
+    ${R ? `<div class="notice row" style="justify-content:space-between"><span>다시 풀던 문제가 있습니다 (${Object.keys(R.answers).length}/${R.ids.length} 풀이)</span><span class="row"><button class="btn primary" id="rcont">이어 풀기</button><button class="btn danger" id="rdrop">그만두기</button></span></div>` : ''}
+    ${ids.length ? `<div class="row" style="margin:14px 0"><button class="btn primary" id="retryAll">전체 다시 풀기</button><button class="btn" id="all">전체 해설 보며 복습</button>
+      <label class="muted"><input type="checkbox" id="rshuf"> 순서 섞기</label>
+      ${db.retryLast ? '<button class="btn" id="rlast">지난 다시 풀기 결과</button>' : ''}</div>
+      <div class="muted">다시 풀기: 해설·정답을 가린 채 시험처럼 풀고, 마지막에 한꺼번에 채점합니다.</div>` : '<p class="muted">아직 추가된 문제가 없습니다. 결과 화면에서 추가할 수 있습니다.</p>'}
+    ${bySubj.map(o => `<div class="row" style="justify-content:space-between;margin-top:24px"><h2 style="margin:0">${o.s} (${o.ids.length})</h2><button class="btn" data-rs="${esc(o.s)}">${o.s} 다시 풀기</button></div>
+      <table class="list" style="margin-top:8px"><tbody>${o.ids.map(id => `<tr data-id="${esc(id)}" style="cursor:pointer"><td style="width:120px">${esc(QMAP[id].chapter || '')}</td><td>${esc(plain(QMAP[id].stem).slice(0, 70))}…${tries(id)}</td></tr>`).join('')}</tbody></table>`).join('')}
   </div>`;
   const ordered = bySubj.flatMap(o => o.ids);
-  root.querySelector('#home').onclick = () => go('home');
-  const all = root.querySelector('#all'); if (all) all.onclick = () => go('review', { list: ordered, index: 0, from: 'wrongNote' });
+  const $ = sel => root.querySelector(sel);
+  $('#home').onclick = () => go('home');
+  if ($('#all')) $('#all').onclick = () => go('review', { list: ordered, index: 0, from: 'wrongNote' });
+  if ($('#retryAll')) $('#retryAll').onclick = () => startRetry(ordered, $('#rshuf').checked);
+  if ($('#rlast')) $('#rlast').onclick = () => go('retryResult');
+  if ($('#rcont')) $('#rcont').onclick = () => go('retry');
+  if ($('#rdrop')) $('#rdrop').onclick = () => confirmBox('다시 풀던 기록을 지울까요?', '지우기', () => { delete db.retry; save(); go('wrongNote'); });
+  root.querySelectorAll('[data-rs]').forEach(b => b.onclick = () => startRetry(bySubj.find(o => o.s === b.dataset.rs).ids, $('#rshuf').checked));
   root.querySelectorAll('[data-id]').forEach(r => r.onclick = () => go('review', { list: ordered, index: ordered.indexOf(r.dataset.id), from: 'wrongNote' }));
+}
+
+// ---- 오답노트 다시 풀기 ----
+function startRetry(ids, shuffle) {
+  ids = ids.filter(id => QMAP[id]);
+  if (!ids.length) return toast('풀 문제가 없습니다.');
+  const begin = () => {
+    const list = ids.slice();
+    if (shuffle) for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+    const exams = [...new Set(list.map(id => (db.wrongNote[id] && db.wrongNote[id].examId) || examOfQ(id)).filter(Boolean))];
+    db.retry = { ids: list, exams, answers: {}, strikes: {}, cur: 0, startedAt: Date.now() };
+    save(); go('retry');
+  };
+  if (db.retry && Object.keys(db.retry.answers).length) confirmBox('다시 풀던 기록이 있습니다. 지우고 새로 시작할까요?', '새로 시작', begin);
+  else begin();
+}
+function viewRetry() {
+  const R = db.retry;
+  const qs = R ? R.ids.map(id => QMAP[id]).filter(Boolean) : [];
+  if (!qs.length) { if (R) { delete db.retry; save(); } return go('wrongNote'); }
+  R.cur = Math.min(Math.max(0, R.cur || 0), qs.length - 1);
+  const unanswered = () => qs.filter(q => !R.answers[q.id]).length;
+  function render() {
+    const q = qs[R.cur];
+    const strikes = R.strikes[q.id] || [];
+    const ans = R.answers[q.id];
+    const choices = q.choices.map((c, i) => {
+      const n = i + 1;
+      return `<div class="choice ${ans === n ? 'sel' : ''} ${strikes.includes(n) ? 'struck' : ''}" data-n="${n}">
+        <span class="circ">${n}</span><span class="txt">${qh(q, c)}</span>
+        <button class="xbtn" data-x="${n}">오답<br>체크</button></div>`;
+    }).join('');
+    root.innerHTML = `<div class="exam-head"><div class="t">오답노트 다시 풀기</div>
+        <div class="stat"><span class="box">전체문제<span class="num" style="color:#222">${qs.length}</span></span><span class="box">남은문제<span class="num">${unanswered()}</span></span></div></div>
+      <div class="q-wrap">
+        <div class="q-stem"><span class="qno">${R.cur + 1}.</span> <div class="stem-body">${qh(q, q.stem)}</div></div>
+        ${(q.images || []).map(src => `<img class="q-img" src="${esc(src)}" alt="">`).join('')}
+        <div id="choices">${choices}</div>
+        <div class="muted" style="text-align:center;margin-top:14px">${esc(q.subject)} · ${esc(q.chapter || '')} · ${R.cur + 1} / ${qs.length}</div>
+      </div>
+      <div class="toolbar">
+        <button class="nav prev" id="prev">이전문제</button>
+        <div class="tools">
+          <button class="tool" id="rList"><span class="ic">▦</span>문항 목록</button>
+          <button class="tool" id="rOut"><span class="ic">⏏</span>나가기</button>
+          <button class="tool" id="rGrade"><span class="ic">✓</span>채점하기</button>
+        </div>
+        <button class="nav next" id="next">다음문제</button>
+      </div>`;
+    root.querySelectorAll('.choice .txt, .choice .circ').forEach(el => el.onclick = () => {
+      const n = +el.parentElement.dataset.n;
+      if (R.answers[q.id] === n) delete R.answers[q.id]; else R.answers[q.id] = n;
+      save(); render();
+    });
+    root.querySelectorAll('[data-x]').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const n = +b.dataset.x; const arr = R.strikes[q.id] || [];
+      R.strikes[q.id] = arr.includes(n) ? arr.filter(x => x !== n) : [...arr, n];
+      save(); render();
+    });
+    const move = i => { R.cur = i; save(); render(); window.scrollTo(0, 0); };
+    root.querySelector('#prev').disabled = R.cur <= 0;
+    root.querySelector('#next').disabled = R.cur >= qs.length - 1;
+    root.querySelector('#prev').onclick = () => R.cur > 0 && move(R.cur - 1);
+    root.querySelector('#next').onclick = () => R.cur < qs.length - 1 && move(R.cur + 1);
+    root.querySelector('#rOut').onclick = () => { toast('풀던 곳까지 저장했습니다. 오답노트에서 이어 풀 수 있습니다.'); go('wrongNote'); };
+    root.querySelector('#rList').onclick = () => modal(`<h3>문항 목록</h3><div class="cells" style="grid-template-columns:repeat(8,1fr);padding:0">${qs.map((x, i) => `<button class="cell ${R.answers[x.id] ? 'done' : ''}" data-i="${i}">${i + 1}</button>`).join('')}</div>
+      <div class="acts"><button class="btn" data-a="c">닫기</button></div>`, (m, close) => {
+      m.querySelector('[data-a=c]').onclick = close;
+      m.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { close(); move(+b.dataset.i); });
+    });
+    root.querySelector('#rGrade').onclick = () => {
+      const un = unanswered();
+      confirmBox(`${un ? `안 푼 문제가 ${un}문항 있습니다.\n` : ''}채점하시겠습니까?`, '채점', () => gradeRetry(qs));
+    };
+  }
+  render();
+}
+function gradeRetry(qs) {
+  const R = db.retry, at = Date.now();
+  const answers = {}; let correct = 0;
+  qs.forEach(q => {
+    const my = R.answers[q.id] || 0, ok = my === q.answer;
+    answers[q.id] = my; if (ok) correct++;
+    const w = db.wrongNote[q.id];
+    if (w) { w.tries = (w.tries || 0) + 1; w.oks = (w.oks || 0) + (ok ? 1 : 0); w.lastOk = ok; w.lastTryAt = at; }
+  });
+  db.retryLast = { at, ids: qs.map(q => q.id), exams: R.exams, answers, correct, total: qs.length };
+  delete db.retry;
+  save();
+  go('retryResult');
+}
+function viewRetryResult() {
+  const L = db.retryLast;
+  const qs = L ? L.ids.map(id => QMAP[id]).filter(Boolean) : [];
+  if (!qs.length) return go('wrongNote');
+  const okIds = qs.filter(q => L.answers[q.id] === q.answer).map(q => q.id);
+  const wrongIds = qs.filter(q => L.answers[q.id] !== q.answer).map(q => q.id);
+  const okInNote = okIds.filter(id => db.wrongNote[id]);
+  const rows = qs.map((q, i) => {
+    const my = L.answers[q.id], ok = my === q.answer;
+    return `<tr data-i="${i}" style="cursor:pointer"><td>${i + 1}</td><td>${esc(q.subject)}</td><td>${esc(q.chapter || '')}</td><td>${my || '-'}</td><td>${q.answer}</td><td>${ok ? '<span class="mark-o">O</span>' : '<span class="mark-x">X</span>'}${db.wrongNote[q.id] ? '' : ' <span class="badge">노트에서 뺌</span>'}</td></tr>`;
+  }).join('');
+  root.innerHTML = `<div class="page">
+    <div class="row" style="justify-content:space-between"><h1 style="margin:0">다시 풀기 결과</h1><span class="row"><button class="btn" id="wn">오답노트</button><button class="btn" id="home">홈</button></span></div>
+    <div class="muted">${new Date(L.at).toLocaleString('ko-KR')}</div>
+    <div style="margin:16px 0"><span class="score-big">${L.correct}</span> / ${L.total} <span class="muted">(${Math.round(L.correct / L.total * 100)}%)</span></div>
+    <div class="row">
+      <button class="btn primary" id="rv">처음부터 해설 보기</button>
+      <button class="btn" id="rvw">틀린 문제만 해설 보기</button>
+      <button class="btn" id="again">틀린 문제만 다시 풀기</button>
+      <button class="btn" id="drop" ${okInNote.length ? '' : 'disabled'}>맞힌 문제 오답노트에서 빼기 (${okInNote.length})</button>
+    </div>
+    <h2>문항별 (누르면 해설)</h2>
+    <table class="list"><thead><tr><th>#</th><th>과목</th><th>단원</th><th>내 답</th><th>정답</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+  </div>`;
+  const $ = sel => root.querySelector(sel);
+  const list = qs.map(q => q.id);
+  $('#home').onclick = () => go('home');
+  $('#wn').onclick = () => go('wrongNote');
+  $('#rv').onclick = () => go('review', { list, index: 0, from: 'retry' });
+  $('#rvw').onclick = () => wrongIds.length ? go('review', { list: wrongIds, index: 0, from: 'retry' }) : toast('틀린 문제가 없습니다.');
+  $('#again').onclick = () => wrongIds.length ? startRetry(wrongIds, false) : toast('틀린 문제가 없습니다.');
+  $('#drop').onclick = () => confirmBox(`이번에 맞힌 ${okInNote.length}문항을 오답노트에서 뺄까요?`, '빼기', () => { okInNote.forEach(id => delete db.wrongNote[id]); save(); viewRetryResult(); });
+  root.querySelectorAll('[data-i]').forEach(r => r.onclick = () => go('review', { list, index: +r.dataset.i, from: 'retry' }));
 }
 
 // ---- 응시 기록 ----
@@ -888,14 +1116,14 @@ if (canInstall() && 'serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloaded || curView === 'exam') return;
+    if (!hadController || reloaded || curView === 'exam' || curView === 'retry') return;
     reloaded = true; location.reload();
   });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 }
 setTimeout(showInstallBar, 1500);
 
-const VIEWS = { home: viewHome, intro: viewIntro, exam: viewExam, grid: viewGrid, preview: viewPreview, submitted: viewSubmitted, result: viewResult, review: viewReview, wrongNote: viewWrongNote, history: viewHistory };
+const VIEWS = { home: viewHome, intro: viewIntro, exam: viewExam, grid: viewGrid, preview: viewPreview, submitted: viewSubmitted, result: viewResult, review: viewReview, wrongNote: viewWrongNote, retry: viewRetry, retryResult: viewRetryResult, history: viewHistory };
 if (LOCAL) {
   go('home');
   // 시작 시 이전에 연결한 동기화 폴더가 있으면 자동으로 불러오기(권한이 유지된 경우)
@@ -907,8 +1135,9 @@ if (LOCAL) {
   if (GDrive.error) setTimeout(() => toast(GDrive.error), 300);
   Content.loadIndex(false).catch(() => {}).then(() => go('home'));
   const refresh = async () => {
-    if (!GDrive.enabled) return;
-    try { await GDrive.ensureEmail(); await Content.loadIndex(true); } catch (e) { DriveSync.note(e); }
+    if (Shared.on) { try { await Content.loadIndex(true); } catch (e) { toast(e.message); } }
+    if (!GDrive.enabled) { if (Shared.on && curView === 'home') go('home'); return; }
+    try { await GDrive.ensureEmail(); if (!Shared.on) await Content.loadIndex(true); } catch (e) { DriveSync.note(e); }
     await DriveSync.pull();
     if (curView === 'home') go('home');
   };
